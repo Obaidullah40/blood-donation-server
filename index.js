@@ -1,27 +1,62 @@
 const express = require('express');
 const cors = require('cors');
-const app = express();
-const cookieParser = require("cookie-parser");
-require('dotenv').config();
-const port = process.env.PORT || 5000;
+const cookieParser = require('cookie-parser');
 const {
     MongoClient,
     ServerApiVersion,
     ObjectId
 } = require('mongodb');
+const admin = require("firebase-admin");
+require('dotenv').config();
 
+const app = express();
+const port = process.env.PORT || 5000;
 
-// middleware
+// 🔐 Firebase Admin Initialization
+const serviceAccount = require("./firebase-service-account.json");
+
+admin.initializeApp({
+    credential: admin.credential.cert(serviceAccount)
+});
+
+// 🔧 Middleware
 app.use(cors({
-    origin: 'http://localhost:5173',
+    origin: 'http://localhost:5173', // frontend URL
     credentials: true
 }));
 app.use(express.json());
 app.use(cookieParser());
 
+// 🔐 Firebase Token Verify Middleware (dual support: cookie + header)
+const verifyFBToken = async (req, res, next) => {
+    let token = null;
 
+    if (req.cookies.token) {
+        token = req.cookies.token;
+    } else if (req.headers.authorization.startsWith("Bearer ")) {
+        token = req.headers.authorization.split(" ")[1];
+    }
+
+    if (!token) {
+        return res.status(401).send({
+            message: 'unauthorized access'
+        });
+    }
+
+    try {
+        const decoded = await admin.auth().verifyIdToken(token);
+        req.decoded = decoded;
+        next();
+    } catch (err) {
+        return res.status(403).send({
+            message: 'forbidden access'
+        });
+    }
+};
+
+
+// 🔗 MongoDB URI
 const uri = `mongodb+srv://${process.env.DB_USER}:${process.env.DB_PASS}@sheikh0.8n6xmjo.mongodb.net/?retryWrites=true&w=majority&appName=Sheikh0`;
-
 
 const client = new MongoClient(uri, {
     serverApi: {
@@ -31,62 +66,107 @@ const client = new MongoClient(uri, {
     }
 });
 
-
+// 🔧 Server Function
 async function run() {
     try {
         await client.connect();
-
-        // Replace 'careerCode' and 'jobs' with your actual DB and collection name
-
         const db = client.db("bloodDonationDB");
         const usersCollection = db.collection("users");
 
+        // ✅ Protected Route
+        // backend (index.js)
+        app.get('/profile', verifyFBToken, async (req, res) => {
+            const email = req.decoded.email; // 🔐 comes from decoded Firebase token
+            const user = await usersCollection.findOne({
+                email
+            });
+            if (!user) return res.status(404).send({
+                message: "User not found"
+            });
+            res.send(user);
+        });
 
+
+        // ✅ Create new user
         app.post('/users', async (req, res) => {
             const user = req.body;
+            const existing = await usersCollection.findOne({
+                email: user.email
+            });
+            if (existing) {
+                return res.status(409).send({
+                    message: 'User already exists'
+                });
+            }
+            const result = await usersCollection.insertOne(user);
+            res.send(result);
+        });
+
+        app.patch('/users/:id', async (req, res) => {
+            const {
+                id
+            } = req.params;
+            const updateDoc = {
+                $set: req.body
+            };
+            const result = await usersCollection.updateOne({
+                _id: new ObjectId(id)
+            }, updateDoc);
+            res.send(result);
+        });
+
+        // ✅ Set Firebase ID Token in HTTP-only cookie
+        app.post('/jwt', async (req, res) => {
+            const {
+                token
+            } = req.body;
+
+            if (!token) return res.status(400).send({
+                message: 'No token provided'
+            });
 
             try {
-                // check if user already exists
-                const existing = await usersCollection.findOne({
-                    email: user.email
+                await admin.auth().verifyIdToken(token); // verify token
+                res.cookie('token', token, {
+                    httpOnly: true,
+                    secure: process.env.NODE_ENV === 'production',
+                    sameSite: 'strict',
+                    maxAge: 7 * 24 * 60 * 60 * 1000 // 7 days
+                }).send({
+                    success: true
                 });
-                if (existing) {
-                    return res.status(409).send({
-                        message: 'User already exists'
-                    });
-                }
-
-                const result = await usersCollection.insertOne(user);
-                res.send(result);
             } catch (err) {
-                console.error(err);
-                res.status(500).send({
-                    message: 'Failed to create user'
+                res.status(401).send({
+                    message: 'Invalid Firebase token'
                 });
             }
         });
 
-
-        // Check ping
-        await client.db("admin").command({
-            ping: 1
+        // ✅ Logout: clear cookie
+        app.post('/logout', (req, res) => {
+            res.clearCookie('token', {
+                httpOnly: true,
+                secure: process.env.NODE_ENV === 'production',
+                sameSite: 'strict'
+            }).send({
+                success: true
+            });
         });
-        console.log("✅ Pinged your deployment. Connected to MongoDB!");
 
+
+        console.log("✅ Connected to MongoDB!");
     } catch (err) {
         console.error(err);
     }
 }
 
-
 run().catch(console.dir);
 
-
-// test route
+// 🔁 Root route
 app.get("/", (req, res) => {
-    res.send("Blood Donation Server is running");
+    res.send("🔥 Blood Donation Server is running securely with Firebase ID Token.");
 });
 
 app.listen(port, () => {
-    console.log("Server running on port", port);
+    console.log(`🚀 Server is running on port ${port}`);
 });
