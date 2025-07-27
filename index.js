@@ -85,6 +85,25 @@ async function run() {
       res.send(user);
     });
 
+    app.get("/admin-stats", verifyFBToken, async (req, res) => {
+      const totalUsers = await usersCollection.countDocuments({
+        role: "donor",
+      });
+      const totalFunds = await db
+        .collection("donations")
+        .aggregate([{ $group: { _id: null, total: { $sum: "$amount" } } }])
+        .toArray();
+
+      const totalRequests =
+        await donationRequestsCollection.estimatedDocumentCount();
+
+      res.send({
+        totalUsers,
+        totalFunds: totalFunds[0]?.total || 0,
+        totalRequests,
+      });
+    });
+
     // ✅ Get User Role by Email (for useRole hook)
     app.get("/users/:email", verifyFBToken, async (req, res) => {
       const email = req.params.email;
