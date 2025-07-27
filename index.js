@@ -1,7 +1,11 @@
 const express = require("express");
 const cors = require("cors");
 const cookieParser = require("cookie-parser");
-const { MongoClient, ServerApiVersion, ObjectId } = require("mongodb");
+const {
+  MongoClient,
+  ServerApiVersion,
+  ObjectId
+} = require("mongodb");
 const admin = require("firebase-admin");
 require("dotenv").config();
 
@@ -91,7 +95,14 @@ async function run() {
       });
       const totalFunds = await db
         .collection("donations")
-        .aggregate([{ $group: { _id: null, total: { $sum: "$amount" } } }])
+        .aggregate([{
+          $group: {
+            _id: null,
+            total: {
+              $sum: "$amount"
+            }
+          }
+        }])
         .toArray();
 
       const totalRequests =
@@ -99,8 +110,61 @@ async function run() {
 
       res.send({
         totalUsers,
-        totalFunds: totalFunds[0]?.total || 0,
+        totalFunds: totalFunds[0].total || 0,
         totalRequests,
+      });
+    });
+
+    // ✅ Get all users with optional filtering and pagination
+    app.get("/users", verifyFBToken, async (req, res) => {
+      const status = req.query.status;
+      const page = parseInt(req.query.page) || 1;
+      const limit = parseInt(req.query.limit) || 10;
+
+      const query = {};
+      if (status && status !== "all") {
+        query.status = status;
+      }
+
+      const total = await usersCollection.countDocuments(query);
+      const users = await usersCollection
+        .find(query)
+        .sort({
+          createdAt: -1
+        }) // Optional sorting
+        .skip((page - 1) * limit)
+        .limit(limit)
+        .toArray();
+
+      res.send({
+        total,
+        users
+      });
+    });
+
+    app.get("/admin/all-donation-requests", verifyFBToken, async (req, res) => {
+      const {
+        page = 1, limit = 10, status = "all"
+      } = req.query;
+
+      const query = {};
+      if (status !== "all") {
+        query.status = status;
+      }
+
+      const total = await donationRequestsCollection.countDocuments(query);
+      const requests = await donationRequestsCollection
+        .find(query)
+        .sort({
+          createdAt: -1
+        })
+        .skip((parseInt(page) - 1) * parseInt(limit))
+        .limit(parseInt(limit))
+        .toArray();
+
+      res.send({
+        total,
+        requests
       });
     });
 
@@ -109,16 +173,24 @@ async function run() {
       const email = req.params.email;
 
       if (req.decoded.email !== email) {
-        return res.status(403).send({ message: "forbidden access" });
+        return res.status(403).send({
+          message: "forbidden access"
+        });
       }
 
-      const user = await usersCollection.findOne({ email });
+      const user = await usersCollection.findOne({
+        email
+      });
 
       if (!user) {
-        return res.status(404).send({ message: "User not found" });
+        return res.status(404).send({
+          message: "User not found"
+        });
       }
 
-      res.send({ role: user.role }); // e.g., "admin", "donor", "volunteer"
+      res.send({
+        role: user.role
+      }); // e.g., "admin", "donor", "volunteer"
     });
 
     // ✅ Create new user
@@ -136,23 +208,18 @@ async function run() {
       res.send(result);
     });
 
-    app.patch("/users/:id", async (req, res) => {
-      const { id } = req.params;
-      const data = req.body;
+    // ✅ Update user role or status (admin action)
+    app.patch("/users/:id", verifyFBToken, async (req, res) => {
+      const {
+        id
+      } = req.params;
+      const update = req.body; // { role: 'volunteer' } or { status: 'blocked' }
 
-      // 🔥 Remove _id if exists (to prevent immutable update error)
-      if ("_id" in data) {
-        delete data._id;
-      }
-
-      const updateDoc = {
-        $set: data,
-      };
-
-      const result = await usersCollection.updateOne(
-        { _id: new ObjectId(id) },
-        updateDoc
-      );
+      const result = await usersCollection.updateOne({
+        _id: new ObjectId(id)
+      }, {
+        $set: update
+      });
 
       res.send(result);
     });
@@ -174,25 +241,37 @@ async function run() {
       const page = parseInt(req.query.page) || 1;
       const limit = parseInt(req.query.limit) || 5;
 
-      if (!email) return res.status(400).send({ message: "Email is required" });
+      if (!email) return res.status(400).send({
+        message: "Email is required"
+      });
 
-      const query = { requesterEmail: email };
+      const query = {
+        requesterEmail: email
+      };
       if (status && status !== "all") query.status = status;
 
       const total = await donationRequestsCollection.countDocuments(query);
       const requests = await donationRequestsCollection
         .find(query)
-        .sort({ createdAt: -1 })
+        .sort({
+          createdAt: -1
+        })
         .skip((page - 1) * limit)
         .limit(limit)
         .toArray();
 
-      res.send({ total, page, requests });
+      res.send({
+        total,
+        page,
+        requests
+      });
     });
 
     // ✅ Get Single Donation Request
     app.get("/donation-requests/:id", verifyFBToken, async (req, res) => {
-      const { id } = req.params;
+      const {
+        id
+      } = req.params;
       const request = await donationRequestsCollection.findOne({
         _id: new ObjectId(id),
       });
@@ -201,10 +280,15 @@ async function run() {
 
     // ✅ Update Donation Request
     app.patch("/donation-requests/:id", verifyFBToken, async (req, res) => {
-      const { id } = req.params;
-      const updateDoc = { $set: req.body };
-      const result = await donationRequestsCollection.updateOne(
-        { _id: new ObjectId(id) },
+      const {
+        id
+      } = req.params;
+      const updateDoc = {
+        $set: req.body
+      };
+      const result = await donationRequestsCollection.updateOne({
+          _id: new ObjectId(id)
+        },
         updateDoc
       );
       res.send(result);
@@ -212,7 +296,9 @@ async function run() {
 
     // ✅ Delete Donation Request
     app.delete("/donation-requests/:id", verifyFBToken, async (req, res) => {
-      const { id } = req.params;
+      const {
+        id
+      } = req.params;
       const result = await donationRequestsCollection.deleteOne({
         _id: new ObjectId(id),
       });
@@ -221,7 +307,9 @@ async function run() {
 
     // ✅ Set Firebase ID Token in HTTP-only cookie
     app.post("/jwt", async (req, res) => {
-      const { token } = req.body;
+      const {
+        token
+      } = req.body;
 
       if (!token)
         return res.status(400).send({
