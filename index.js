@@ -308,6 +308,43 @@ async function run() {
       });
     });
 
+    // ✅ Get Single Donation Request
+    app.get("/donation-requests/:id", verifyFBToken, async (req, res) => {
+      const {
+        id
+      } = req.params;
+      const request = await donationRequestsCollection.findOne({
+        _id: new ObjectId(id),
+      });
+      res.send(request);
+    });
+
+    // ✅ Update Donation Request
+    app.patch("/donation-requests/:id", verifyFBToken, async (req, res) => {
+      const {
+        id
+      } = req.params;
+      const updateDoc = {
+        $set: req.body
+      };
+      const result = await donationRequestsCollection.updateOne({
+          _id: new ObjectId(id)
+        },
+        updateDoc
+      );
+      res.send(result);
+    });
+
+    // ✅ Delete Donation Request
+    app.delete("/donation-requests/:id", verifyFBToken, async (req, res) => {
+      const {
+        id
+      } = req.params;
+      const result = await donationRequestsCollection.deleteOne({
+        _id: new ObjectId(id),
+      });
+      res.send(result);
+    });
 
 
     // Get blogs
@@ -355,7 +392,36 @@ async function run() {
       res.send(result);
     });
 
+    // Change status (publish/unpublish)
+    app.patch("/blogs/:id", async (req, res) => {
+      const {
+        id
+      } = req.params;
+      const updateData = req.body;
 
+      try {
+        const result = await db.collection("blogs").updateOne({
+          _id: new ObjectId(id)
+        }, {
+          $set: updateData
+        });
+
+        res.send(result);
+      } catch (err) {
+        res.status(500).send({
+          message: "Failed to update blog"
+        });
+      }
+    });
+
+    // Delete blog
+    app.delete("/blogs/:id", async (req, res) => {
+      const id = req.params.id;
+      const result = await db.collection("blogs").deleteOne({
+        _id: new ObjectId(id)
+      });
+      res.send(result);
+    });
 
     // GET /search-donors
     app.get("/search-donors", async (req, res) => {
