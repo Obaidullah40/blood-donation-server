@@ -232,6 +232,38 @@ async function run() {
       }); // e.g., "admin", "donor", "volunteer"
     });
 
+    // ✅ Create new user
+    app.post("/users", async (req, res) => {
+      const user = req.body;
+      const existing = await usersCollection.findOne({
+        email: user.email,
+      });
+      if (existing) {
+        return res.status(409).send({
+          message: "User already exists",
+        });
+      }
+      const result = await usersCollection.insertOne(user);
+      res.send(result);
+    });
+
+    app.patch("/users/:id", verifyFBToken, async (req, res) => {
+      const {
+        id
+      } = req.params;
+      const update = req.body;
+
+      // 🔐 Remove _id from body if it exists
+      delete update._id;
+
+      const result = await usersCollection.updateOne({
+        _id: new ObjectId(id)
+      }, {
+        $set: update
+      });
+
+      res.send(result);
+    });
 
   
 
