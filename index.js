@@ -265,7 +265,50 @@ async function run() {
       res.send(result);
     });
 
-  
+    // ✅ Create Donation Request
+    app.post("/donation-requests", verifyFBToken, async (req, res) => {
+      const data = req.body;
+      data.status = "pending";
+      data.createdAt = new Date();
+
+      const result = await donationRequestsCollection.insertOne(data);
+      res.send(result);
+    });
+
+    // ✅ Get Donation Requests by User Email with Filter + Pagination
+    app.get("/donation-requests", verifyFBToken, async (req, res) => {
+      const email = req.query.email;
+      const status = req.query.status;
+      const page = parseInt(req.query.page) || 1;
+      const limit = parseInt(req.query.limit) || 5;
+
+      if (!email) return res.status(400).send({
+        message: "Email is required"
+      });
+
+      const query = {
+        requesterEmail: email
+      };
+      if (status && status !== "all") query.status = status;
+
+      const total = await donationRequestsCollection.countDocuments(query);
+      const requests = await donationRequestsCollection
+        .find(query)
+        .sort({
+          createdAt: -1
+        })
+        .skip((page - 1) * limit)
+        .limit(limit)
+        .toArray();
+
+      res.send({
+        total,
+        page,
+        requests
+      });
+    });
+
+
 
     // Get blogs
     app.get("/blogs", async (req, res) => {
