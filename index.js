@@ -14,6 +14,7 @@ const port = process.env.PORT || 5000;
 
 // 🔐 Firebase Admin Initialization
 const serviceAccount = require("./firebase-service-account.json");
+const stripe = require("stripe")(process.env.STRIPE_SECRET_KEY);
 
 admin.initializeApp({
   credential: admin.credential.cert(serviceAccount),
@@ -75,10 +76,10 @@ async function run() {
     const usersCollection = db.collection("users");
     const donationRequestsCollection = db.collection("donationRequests");
     const blogsCollection = db.collection("blogs");
+    const fundingCollection = db.collection("fundings");
 
 
     // ✅ Protected Route
-    // backend (index.js)
     app.get("/profile", verifyFBToken, async (req, res) => {
       const email = req.decoded.email; // 🔐 comes from decoded Firebase token
       const user = await usersCollection.findOne({
@@ -441,6 +442,60 @@ async function run() {
       };
       const donors = await usersCollection.find(query).toArray();
       res.send(donors);
+    });
+
+    app.get("/fundings", verifyFBToken, async (req, res) => {
+      const page = parseInt(req.query.page) || 1;
+      const limit = parseInt(req.query.limit) || 10;
+
+      const total = await fundingCollection.countDocuments();
+      const fundings = await fundingCollection
+        .find()
+        .sort({
+          createdAt: -1
+        })
+        .skip((page - 1) * limit)
+        .limit(limit)
+        .toArray();
+
+      res.send({
+        total,
+        page,
+        fundings
+      });
+    });
+
+    app.post("/create-payment-intent", verifyFBToken, async (req, res) => {
+      const {
+        amount
+      } = req.body;
+      if (!amount) return res.status(400).send({
+        message: "Amount required"
+      });
+
+      try {
+        const paymentIntent = await stripe.paymentIntents.create({
+          amount: parseInt(amount * 100), // amount in cents
+          currency: "usd",
+          payment_method_types: ["card"],
+        });
+
+        res.send({
+          clientSecret: paymentIntent.client_secret,
+        });
+      } catch (err) {
+        console.error(err);
+        res.status(500).send({
+          message: "Payment intent creation failed"
+        });
+      }
+    });
+
+    app.post("/fundings", verifyFBToken, async (req, res) => {
+      const funding = req.body;
+      funding.createdAt = new Date();
+      const result = await fundingCollection.insertOne(funding);
+      res.send(result);
     });
 
     // ✅ Set Firebase ID Token in HTTP-only cookie
